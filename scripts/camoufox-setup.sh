@@ -31,7 +31,11 @@ if command -v apt-get >/dev/null 2>&1; then
   sudo apt-get update
   sudo apt-get install -y --no-install-recommends \
     xvfb x11vnc novnc websockify python3 python3-venv python3-pip \
-    libgtk-3-0 libx11-xcb1 libdbus-glib-1-2 libasound2
+    libgtk-3-0 libx11-xcb1 libdbus-glib-1-2
+  # libasound2 was renamed to libasound2t64 on Ubuntu 24.04 (the t64 ABI transition);
+  # install whichever the distro provides so this works on both new and old releases.
+  sudo apt-get install -y --no-install-recommends libasound2t64 \
+    || sudo apt-get install -y --no-install-recommends libasound2
 else
   echo "camoufox-setup: no apt-get; install Xvfb, x11vnc, novnc/websockify and python3 manually." >&2
 fi

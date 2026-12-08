@@ -1,62 +1,51 @@
 # chromancer
 
-chromancer signs into websites for you. You give it a username and password, it
-drives a real browser through the login (two-factor codes and CAPTCHAs included),
-and hands back the cookies and tokens so your own code can reuse the session
-without a browser. The command-line tool is called `agentbrowser`.
+chromancer signs into websites for you. Give it a username and password; it drives
+a real browser through the login (two-factor codes and CAPTCHAs included) and hands
+back the cookies and tokens so your code can reuse the session without a browser.
+The command is `agentbrowser`.
 
 ## Why it's different
 
-Most login scripts break the first time a site changes its form, adds a "verify
-it's you" step, or shows a CAPTCHA. chromancer doesn't rely on hard-coded steps.
-An AI agent looks at the real page and works through the sign-in the way a person
-would: it finds and fills the form, clicks past interstitials, types in
-verification codes, solves CAPTCHAs, and then checks for itself that the login
-actually worked. If it genuinely can't get through, it hands you the live browser
-to finish the step, then carries on from where you left off.
+Hard-coded login scripts break the moment a site changes its form, adds a "verify
+it's you" step, or shows a CAPTCHA. chromancer uses an AI agent instead: it reads
+the real page and works through the sign-in like a person would — fills the form,
+clears interstitials, enters verification codes, solves CAPTCHAs, and confirms it
+actually logged in. If it gets stuck, it hands you the live browser to finish the
+step, then carries on.
 
-Your real password never reaches the AI model. The agent fills secrets through
-tools that drop in the actual values at the browser, so credentials stay on your
-machine.
+Your password never reaches the model. The agent fills secrets through tools that
+inject the real values at the browser, so credentials stay on your machine.
 
 ## What it does
 
-- Signs in (or signs up) with a username and password you provide.
-- Handles two-factor auth: it generates TOTP codes from a seed, or fetches a code
-  sent by email or SMS.
-- Solves common CAPTCHAs, and only asks a human when it has to.
-- Hands back a session bundle (cookies, storage, auth headers, and token expiry)
-  that you can replay without a browser.
-- Records the whole login as a HAR file, so you can see exactly what happened.
-- Can keep exploring the site after login, guided by a prompt you give it.
-- Runs as a command-line tool, or as an MCP server another agent can drive.
+- Signs in or signs up with credentials you provide.
+- Handles two-factor auth: TOTP from a seed, or codes sent by email or SMS.
+- Solves common CAPTCHAs, asking a human only when it must.
+- Returns a replayable session bundle: cookies, storage, auth headers, token expiry.
+- Records the whole login as a HAR file.
+- Can keep exploring the site after login, guided by a prompt.
+- Runs as a CLI or an MCP server.
 
-## Two browser engines
+## Browser engines
 
-- **Chromium** (the default) for everyday sites.
-- **Camoufox**, an anti-detect Firefox, for sites with bot protection.
-
-You can choose the engine per site. See [docs/CAMOUFOX.md](docs/CAMOUFOX.md) for
-the Camoufox setup.
+**Chromium** (default) for everyday sites, or **Camoufox** (anti-detect Firefox)
+for sites with bot protection. Choose per site — see [docs/CAMOUFOX.md](docs/CAMOUFOX.md).
 
 ## Requirements
 
-Go 1.27 or newer, and Google Chrome or Chromium. If neither browser is installed,
-the tool downloads one on first run.
+Go 1.27+ and Chrome or Chromium (downloaded automatically on first run if missing).
 
 ## Quick start
 
-Build the command and start the test lab in the background:
-
 ```sh
 go build -o bin/agentbrowser ./cmd/agentbrowser
-make lab &   # mock apps on http://127.0.0.1:8089
+make lab &   # mock test apps on http://127.0.0.1:8089
 ```
 
-Put your credentials in a plain YAML file (default `.workspace/accounts.yaml`,
-which is gitignored; override the path with `AGENTBROWSER_CREDS`). Copy
-`configs/accounts.example.yaml` and edit it. No encryption key is needed. Values
-can be written directly or pulled from the environment with `${...}`:
+Put credentials in `.workspace/accounts.yaml` (gitignored; copy
+`configs/accounts.example.yaml`). No encryption key needed. Values can be literal
+or `${ENV}` references:
 
 ```yaml
 accounts:
@@ -66,67 +55,39 @@ accounts:
     password: 'correct horse'       # or ${ALICE_PASSWORD}
 ```
 
-Then log in and print the session:
+Log in, then print the session:
 
 ```sh
 bin/agentbrowser auth --account alice --login-url http://127.0.0.1:8089/simple/login
 bin/agentbrowser export-session --account alice
 ```
 
-`auth` reads the target from the account entry. The password above is the test
-lab's password. (If you prefer the command line, `agentbrowser creds put --target
-URL --account NAME --username U --password P` writes the same YAML for you.)
-
 ## Usage
 
-Add an account by editing `.workspace/accounts.yaml` (add `totp_seed:` for TOTP
-two-factor, `phone:` for SMS), or from the command line:
-
 ```sh
+# Add an account (or just edit accounts.yaml; add totp_seed: or phone: for 2FA)
 agentbrowser creds put --target URL --account NAME --username U --password P
-```
 
-Log in. Add `--mode signup` to register a new account, and `--headful` to watch
-the browser as it works:
+# Log in  (--mode signup to register, --headful to watch the browser)
+agentbrowser auth --account NAME --login-url URL
 
-```sh
-agentbrowser auth --account NAME --login-url URL                              # agent driver (default)
-agentbrowser auth --account NAME --login-url URL --auth-driver deterministic  # older, deprecated flow
-```
-
-**The agent driver is the default.** The AI agent runs the whole sign-in: it finds
-and fills the form, clears interstitials, enters verification codes, solves
-CAPTCHAs, and confirms success itself. It needs a model configured (see below) and
-stops early if there isn't one. Your real secrets never reach the model, and the
-account-safety deny-list is always enforced.
-
-`--auth-driver deterministic` picks the older rules-first flow, with the agent only
-as a fallback. It's deprecated and will be removed in a future release (selecting
-it prints a warning), so prefer the agent driver.
-
-Print the saved session, or the full bundle with `--bundle`:
-
-```sh
+# Print the saved session  (--bundle for the full bundle)
 agentbrowser export-session --account NAME
-```
 
-Keep exploring the site after login, or run the MCP server for another agent to
-drive:
-
-```sh
-agentbrowser crawl --account NAME --prompt "Explore billing and the API keys page"
+# Keep exploring after login, or run as an MCP server
+agentbrowser crawl --account NAME --prompt "Explore billing and API keys"
 agentbrowser mcp
 ```
 
-The crawl is AI-driven: the model chooses each action, and `--prompt` (or
-`--prompt-file`) tells it what to focus on. The account-safety deny-list is
-enforced in code no matter what the prompt says, and your real secrets never reach
-the model — it types `{{account.password}}`-style placeholders that the tool
-swaps for the real values.
+The AI agent runs the whole sign-in and needs a model configured (see below); it
+stops early if none is set. Your real secrets never reach the model, and an
+account-safety deny-list is always enforced in code, whatever a prompt says. (The
+older `--auth-driver deterministic` rules-first flow is deprecated and will be
+removed.)
 
 ## Configuration
 
-Everything is set with flags and environment variables; there is no config file.
+Flags and environment variables only; there is no config file.
 
 | Variable | Meaning |
 |---|---|
@@ -143,19 +104,17 @@ Everything is set with flags and environment variables; there is no config file.
 | `AGENTBROWSER_SOLVER_PLUGIN` | Path to an external CAPTCHA solver plugin. |
 | `AGENTBROWSER_CAPTCHA_CONFIG` | Path to a YAML file that sets the solver chain. |
 
-A model is only needed as a fallback for when the built-in rules can't find the
-login form, so with no API key set, everything still works offline against the
-test lab.
+With no API key set, everything still works offline against the test lab — the
+model is only a fallback for finding a login form the built-in rules miss.
 
 ## MCP
 
-`agentbrowser mcp` speaks the Model Context Protocol over stdin and stdout, with
-these tools:
+`agentbrowser mcp` speaks the Model Context Protocol over stdin and stdout:
 
-- `start_auth` and `start_crawl` begin a job and return a job id.
-- `get_job` reports progress, or asks for a verification code or a human.
-- `resolve_challenge` answers a verification or human-handoff request.
-- `cancel_job` stops a job, and `export_session` returns the saved session.
+- `start_auth` / `start_crawl` — begin a job and return a job id.
+- `get_job` — report progress, or ask for a verification code or a human.
+- `resolve_challenge` — answer a verification or human-handoff request.
+- `cancel_job` / `export_session` — stop a job / return the saved session.
 
 ## Development
 
@@ -175,10 +134,10 @@ A session bundle and the login recording hold live credentials and tokens, so th
 are written only inside the workspace and never to the audit log.
 
 - Credentials live in a plaintext YAML you control (`accounts.yaml`, mode `0600`).
-- The saved session (`session.enc`) and mailbox tokens are encrypted at rest only
-  when `AGENTBROWSER_KEY` is set, and plaintext otherwise.
-- Keep the workspace private, and set `AGENTBROWSER_KEY` if you want the session and
-  token files encrypted at rest.
+- The session (`session.enc`) and mailbox tokens are encrypted at rest only when
+  `AGENTBROWSER_KEY` is set, and plaintext otherwise.
+- Keep the workspace private, and set `AGENTBROWSER_KEY` if you want those files
+  encrypted at rest.
 
 ## Further reading
 

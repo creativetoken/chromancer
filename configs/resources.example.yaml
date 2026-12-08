@@ -31,6 +31,19 @@ resources:
         # shares the same base.
         - GMAIL_ALIAS_3
 
+    # HuntMail (https://github.com/mdpsec/huntmail): an HTTP catch-all inbox read
+    # over its /api, not IMAP. Use `provider: huntmail` instead of a host/auth. The
+    # account alias(es) go under address_envs (used as the `q` filter); catch_all is
+    # the shared address platform aliases forward into (HackerOne/Bugcrowd mail to
+    # user+N@wearehackerone.com lands at bb@yourdomain.com and is matched there).
+    # - id: huntmail
+    #   provider: huntmail
+    #   url_env: HUNTMAIL_URL          # base URL; requests go to <url>/api/wait
+    #   api_key_env: HUNTMAIL_API_KEY  # sent as the X-Api-Key header
+    #   catch_all: bb@yourdomain.com   # or catch_all_env: HUNTMAIL_CATCH_ALL
+    #   address_envs:
+    #     - HUNTMAIL_ALIAS_1
+
 providers:
   twilio:
     account_sid_env: TWILIO_ACCOUNT_SID

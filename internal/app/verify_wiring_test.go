@@ -69,6 +69,68 @@ func TestBuildVerifyChainResolvesByLoginEmail(t *testing.T) {
 	}
 }
 
+const wiringHuntMail = `
+resources:
+  mailboxes:
+    - id: huntmail
+      provider: huntmail
+      url_env: TEST_HM_URL
+      api_key_env: TEST_HM_KEY
+      catch_all: bb@6e.nz
+      address_envs:
+        - TEST_HM_ALIAS_A
+accounts:
+  - id: prog-A
+    email_env: TEST_HM_ALIAS_A
+`
+
+// A huntmail-backed resources config must wire the HuntMail provider for email
+// and NOT the Gmail/IMAP provider ("remove gmail imap").
+func TestBuildVerifyChainHuntMailOnly(t *testing.T) {
+	t.Setenv("TEST_HM_URL", "https://huntmail.example.workers.dev")
+	t.Setenv("TEST_HM_KEY", "k")
+	t.Setenv("TEST_HM_ALIAS_A", "x+1@wearehackerone.com")
+	t.Setenv("AGENTBROWSER_KEY", mustKey(t))
+	t.Setenv("AGENTBROWSER_WORKSPACE", t.TempDir())
+
+	p := filepath.Join(t.TempDir(), "resources.yaml")
+	if err := os.WriteFile(p, []byte(wiringHuntMail), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := verify.LoadResources(p)
+	if err != nil {
+		t.Fatalf("load resources: %v", err)
+	}
+	a, err := New(config.Default())
+	if err != nil {
+		t.Fatalf("app: %v", err)
+	}
+
+	prov := a.BuildVerifyChain(res, verify.NewClaimStore(), nil)
+	if !prov.Supports(verify.Email, "prog-A") {
+		t.Fatal("prog-A should support email via HuntMail")
+	}
+	chain, ok := prov.(verify.Chain)
+	if !ok {
+		t.Fatalf("expected a verify.Chain, got %T", prov)
+	}
+	var sawHunt, sawIMAP bool
+	for _, pr := range chain {
+		switch pr.(type) {
+		case *verify.HuntMailProvider:
+			sawHunt = true
+		case *verify.IMAPProvider:
+			sawIMAP = true
+		}
+	}
+	if !sawHunt {
+		t.Error("HuntMail provider not wired for a huntmail resources config")
+	}
+	if sawIMAP {
+		t.Error("Gmail/IMAP provider must not be wired for a HuntMail-only config")
+	}
+}
+
 func mustKey(t *testing.T) string {
 	t.Helper()
 	k, err := identity.NewRandomKey()

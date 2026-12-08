@@ -55,7 +55,24 @@ type Mailbox struct {
 	OAuthClientSecretEnv string   `yaml:"oauth_client_secret_env"`
 	Addresses            []string `yaml:"addresses"`    // literal alias addresses
 	AddressEnvs          []string `yaml:"address_envs"` // or env vars holding them
+
+	// HuntMail (provider: huntmail) — an HTTP catch-all inbox read over HuntMail's
+	// /api, not IMAP. Host/auth/username_env/password_env are unused for these.
+	URLEnv      string `yaml:"url_env"`       // env holding the base URL (e.g. HUNTMAIL_URL)
+	APIKeyEnv   string `yaml:"api_key_env"`   // env holding the API key (sent as X-Api-Key)
+	CatchAll    string `yaml:"catch_all"`     // literal catch-all recipient (e.g. bb@6e.nz)
+	CatchAllEnv string `yaml:"catch_all_env"` // or the env var holding it
 }
+
+// ProviderHuntMail is the mailbox provider value for a HuntMail HTTP inbox.
+const ProviderHuntMail = "huntmail"
+
+// IsHuntMail reports whether this mailbox is a HuntMail HTTP inbox (read over
+// HuntMail's /api, not IMAP).
+func (m Mailbox) IsHuntMail() bool { return strings.EqualFold(m.Provider, ProviderHuntMail) }
+
+// ResolveCatchAll returns the HuntMail catch-all recipient address.
+func (m Mailbox) ResolveCatchAll() string { return envOr(m.CatchAll, m.CatchAllEnv) }
 
 // ResolvedAddresses returns the mailbox's alias addresses (literals + env).
 func (m Mailbox) ResolvedAddresses() []string {
@@ -256,16 +273,33 @@ func (r *Resources) Validate() error {
 	}
 	mids := map[string]bool{}
 	for _, m := range r.Mailboxes {
-		if m.ID == "" || m.Host == "" || len(m.Addresses)+len(m.AddressEnvs) == 0 {
-			return fmt.Errorf("resources: mailbox %q needs id, host and at least one address (or address_envs)", m.ID)
-		}
-		for _, e := range m.AddressEnvs {
-			need[e] = "mailbox " + m.ID + " alias address"
+		if m.ID == "" || len(m.Addresses)+len(m.AddressEnvs) == 0 {
+			return fmt.Errorf("resources: mailbox %q needs id and at least one address (or address_envs)", m.ID)
 		}
 		if mids[m.ID] {
 			return fmt.Errorf("resources: duplicate mailbox id %q", m.ID)
 		}
 		mids[m.ID] = true
+		for _, e := range m.AddressEnvs {
+			need[e] = "mailbox " + m.ID + " alias address"
+		}
+		if m.IsHuntMail() {
+			if m.URLEnv == "" || m.APIKeyEnv == "" {
+				return fmt.Errorf("resources: mailbox %q (huntmail) needs url_env and api_key_env", m.ID)
+			}
+			if m.CatchAll == "" && m.CatchAllEnv == "" {
+				return fmt.Errorf("resources: mailbox %q (huntmail) needs catch_all (or catch_all_env)", m.ID)
+			}
+			need[m.URLEnv] = "mailbox " + m.ID + " huntmail url"
+			need[m.APIKeyEnv] = "mailbox " + m.ID + " huntmail api key"
+			if m.CatchAllEnv != "" {
+				need[m.CatchAllEnv] = "mailbox " + m.ID + " huntmail catch-all address"
+			}
+			continue
+		}
+		if m.Host == "" {
+			return fmt.Errorf("resources: mailbox %q needs host (or provider: huntmail)", m.ID)
+		}
 		mode := m.AuthMode()
 		switch mode {
 		case AuthOAuth2, AuthAppPassword, AuthPassword:
@@ -306,25 +340,29 @@ func (r *Resources) Validate() error {
 			if !ok {
 				return fmt.Errorf("resources: account %q email maps to no mailbox", acc.ID)
 			}
-			if mb.UsernameEnv != "" {
-				need[mb.UsernameEnv] = "mailbox " + mb.ID + " username"
-			}
-			switch mb.AuthMode() {
-			case AuthOAuth2:
-				if mb.OAuthClientIDEnv == "" || mb.OAuthClientSecretEnv == "" {
-					return fmt.Errorf("resources: mailbox %q (oauth2) needs oauth_client_id_env and oauth_client_secret_env", mb.ID)
+			// HuntMail creds (url/api key/catch-all) are validated in the mailbox
+			// loop above; an IMAP mailbox needs its username/password/oauth checked.
+			if !mb.IsHuntMail() {
+				if mb.UsernameEnv != "" {
+					need[mb.UsernameEnv] = "mailbox " + mb.ID + " username"
 				}
-				need[mb.OAuthClientIDEnv] = "mailbox " + mb.ID + " oauth client id"
-				need[mb.OAuthClientSecretEnv] = "mailbox " + mb.ID + " oauth client secret"
-				// The refresh token comes from `mailbox login`, not an env var.
-			case AuthAppPassword:
-				if mb.PasswordEnv == "" {
-					return fmt.Errorf("resources: mailbox %q (app_password) needs password_env (the Gmail app password)", mb.ID)
-				}
-				need[mb.PasswordEnv] = "mailbox " + mb.ID + " app password"
-			default: // password
-				if mb.PasswordEnv != "" {
-					need[mb.PasswordEnv] = "mailbox " + mb.ID + " password"
+				switch mb.AuthMode() {
+				case AuthOAuth2:
+					if mb.OAuthClientIDEnv == "" || mb.OAuthClientSecretEnv == "" {
+						return fmt.Errorf("resources: mailbox %q (oauth2) needs oauth_client_id_env and oauth_client_secret_env", mb.ID)
+					}
+					need[mb.OAuthClientIDEnv] = "mailbox " + mb.ID + " oauth client id"
+					need[mb.OAuthClientSecretEnv] = "mailbox " + mb.ID + " oauth client secret"
+					// The refresh token comes from `mailbox login`, not an env var.
+				case AuthAppPassword:
+					if mb.PasswordEnv == "" {
+						return fmt.Errorf("resources: mailbox %q (app_password) needs password_env (the Gmail app password)", mb.ID)
+					}
+					need[mb.PasswordEnv] = "mailbox " + mb.ID + " app password"
+				default: // password
+					if mb.PasswordEnv != "" {
+						need[mb.PasswordEnv] = "mailbox " + mb.ID + " password"
+					}
 				}
 			}
 		}

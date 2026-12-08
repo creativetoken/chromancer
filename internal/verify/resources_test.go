@@ -194,6 +194,49 @@ func TestMailboxForAddressGmailAliases(t *testing.T) {
 	}
 }
 
+const huntmailConfig = `
+resources:
+  mailboxes:
+    - id: huntmail
+      provider: huntmail
+      url_env: HUNTMAIL_URL
+      api_key_env: HUNTMAIL_API_KEY
+      catch_all: bb@6e.nz
+      address_envs: [HUNTMAIL_ALIAS_A]
+accounts:
+  - id: prog-A
+    email_env: HUNTMAIL_ALIAS_A
+`
+
+func TestLoadResourcesHuntMail(t *testing.T) {
+	t.Setenv("HUNTMAIL_URL", "https://huntmail.example.workers.dev")
+	t.Setenv("HUNTMAIL_API_KEY", "k")
+	t.Setenv("HUNTMAIL_ALIAS_A", "x+1@wearehackerone.com")
+	r, err := LoadResources(writeCfg(t, huntmailConfig))
+	if err != nil {
+		t.Fatalf("LoadResources: %v", err)
+	}
+	if len(r.Mailboxes) != 1 || !r.Mailboxes[0].IsHuntMail() {
+		t.Fatalf("mailbox not parsed as huntmail: %+v", r.Mailboxes)
+	}
+	if got := r.Mailboxes[0].ResolveCatchAll(); got != "bb@6e.nz" {
+		t.Errorf("catch_all = %q, want bb@6e.nz", got)
+	}
+	// The account's alias resolves to the huntmail mailbox.
+	mb, ok := r.MailboxForAddress("x+1@wearehackerone.com")
+	if !ok || !mb.IsHuntMail() {
+		t.Fatalf("alias did not resolve to the huntmail mailbox (ok=%v)", ok)
+	}
+}
+
+func TestLoadResourcesHuntMailMissingCreds(t *testing.T) {
+	t.Setenv("HUNTMAIL_ALIAS_A", "x+1@wearehackerone.com")
+	// url_env/api_key_env present in YAML but the env vars are unset.
+	if _, err := LoadResources(writeCfg(t, huntmailConfig)); err == nil {
+		t.Fatalf("expected failure when HUNTMAIL_URL/HUNTMAIL_API_KEY are unset")
+	}
+}
+
 func TestCanonicalAddress(t *testing.T) {
 	cases := map[string]string{
 		"User+tag@gmail.com":     "user@gmail.com",

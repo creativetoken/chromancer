@@ -67,7 +67,7 @@ func (a *App) BuildVerifyChain(res *verify.Resources, claims *verify.ClaimStore,
 				return "", verify.MailboxDef{}, false
 			}
 			mb, ok := res.MailboxForAddress(email)
-			if !ok {
+			if !ok || mb.IsHuntMail() {
 				return "", verify.MailboxDef{}, false
 			}
 			def := verify.MailboxDef{ID: mb.ID, Host: mb.Host, Port: mb.Port, Auth: mb.AuthMode(), User: os.Getenv(mb.UsernameEnv)}
@@ -78,6 +78,48 @@ func (a *App) BuildVerifyChain(res *verify.Resources, claims *verify.ClaimStore,
 			}
 			return email, def, true
 		},
+	}
+
+	// HuntMail: an HTTP catch-all inbox (no IMAP). Build it only when the resources
+	// declare a huntmail mailbox; its URL/key come from the env names it names.
+	var huntMB *verify.Mailbox
+	for i := range res.Mailboxes {
+		if res.Mailboxes[i].IsHuntMail() {
+			huntMB = &res.Mailboxes[i]
+			break
+		}
+	}
+	var hunt *verify.HuntMailProvider
+	if huntMB != nil {
+		hunt = &verify.HuntMailProvider{
+			Claims:  claims,
+			BaseURL: os.Getenv(huntMB.URLEnv),
+			APIKey:  os.Getenv(huntMB.APIKeyEnv),
+			Resolve: func(account string) (verify.HuntQuery, bool) {
+				email := emailFor(account)
+				if email == "" {
+					return verify.HuntQuery{}, false
+				}
+				mb, ok := res.MailboxForAddress(email)
+				if !ok || !mb.IsHuntMail() {
+					return verify.HuntQuery{}, false
+				}
+				catchAll := mb.ResolveCatchAll()
+				if catchAll == "" {
+					return verify.HuntQuery{}, false
+				}
+				aliasDom := domainOf(email)
+				// Mail delivered straight to the inbox domain: match the alias as the
+				// envelope recipient. A platform alias (HackerOne/Bugcrowd) forwarded
+				// into the catch-all: match to=catch-all, narrow by the alias in the
+				// To header, and require the relay's DKIM-signed sender domain so mail
+				// sent straight to the catch-all by anyone else is excluded.
+				if aliasDom != "" && aliasDom == domainOf(catchAll) {
+					return verify.HuntQuery{To: email}, true
+				}
+				return verify.HuntQuery{To: catchAll, Q: email, FromDomain: aliasDom}, true
+			},
+		}
 	}
 
 	totp := &verify.TOTPProvider{
@@ -107,8 +149,41 @@ func (a *App) BuildVerifyChain(res *verify.Resources, claims *verify.ClaimStore,
 		imap.OnFetchError = func(folder string, err error) {
 			fmt.Fprintf(os.Stderr, "[verify] folder=%s FETCH ERROR: %v\n", folder, err)
 		}
+		if hunt != nil {
+			hunt.OnScan = func(matched, claimed, extracted int) {
+				fmt.Fprintf(os.Stderr, "[verify] huntmail matched=%d alreadyClaimed=%d extracted=%d\n", matched, claimed, extracted)
+			}
+			hunt.OnFetchError = func(err error) {
+				fmt.Fprintf(os.Stderr, "[verify] huntmail FETCH ERROR: %v\n", err)
+			}
+		}
 	}
 
-	// TOTP first (instant), then the inbox providers.
-	return verify.Chain{totp, twilio, imap}
+	// TOTP first (instant), then the inbox providers. Include an email provider
+	// only for a configured mailbox kind: a HuntMail-only resources config wires
+	// HuntMail and no Gmail/IMAP, and vice versa.
+	chain := verify.Chain{totp, twilio}
+	if hunt != nil {
+		chain = append(chain, hunt)
+	}
+	hasIMAP := false
+	for i := range res.Mailboxes {
+		if !res.Mailboxes[i].IsHuntMail() {
+			hasIMAP = true
+			break
+		}
+	}
+	if hasIMAP {
+		chain = append(chain, imap)
+	}
+	return chain
+}
+
+// domainOf returns the lowercased domain part of an email address ("" if none).
+func domainOf(addr string) string {
+	addr = strings.ToLower(strings.TrimSpace(addr))
+	if i := strings.LastIndexByte(addr, '@'); i >= 0 {
+		return addr[i+1:]
+	}
+	return ""
 }
